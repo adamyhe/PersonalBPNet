@@ -12,6 +12,7 @@ from tangermeme.saturation_mutagenesis import (
 from tangermeme.utils import random_one_hot
 
 from personal_bpnet import CLIPNET_TF, TwoHotToOneHot
+import personal_bpnet.clipnet_tf_fast as fast
 from personal_bpnet.clipnet_tf_fast import deep_lift_shap, saturation_mutagenesis
 
 
@@ -378,20 +379,30 @@ def test_pisa_rejects_bad_inputs():
         pisa(_model(), _X(1), outputs=[1000], device="cpu")
 
 
+class _Log(torch.nn.Module):
+    def forward(self, x):
+        return x.log()
+
+
+class _Exp(torch.nn.Module):
+    def forward(self, x):
+        return x.exp()
+
+
 class _ShapeWrapper(torch.nn.Module):
     """sum_j w_j p_j, p = y / (sum(y) + 1e-3), w fixed: the "shape" target,
-    written with a linear step, a reciprocal (rescale rule) and a BilinearOp."""
+    written in log space, exp(log(w . y) - log(sum(y) + 1e-3)), with the
+    rescale rule at each log and at the exp."""
 
     def __init__(self, model, w):
         super().__init__()
         self.model, self.w = model, w
-        self.reciprocal = _Reciprocal()
-        self.product = BilinearOp("...,...->...")
+        self.log_u, self.log_t, self.exp = _Log(), _Log(), _Exp()
 
     def forward(self, X):
         y = self.model(X)[0]
         u = (y * self.w).sum(-1, keepdim=True)
-        return self.product(u, self.reciprocal(y.sum(-1, keepdim=True) + 1e-3))
+        return self.exp(self.log_u(u) - self.log_t(y.sum(-1, keepdim=True) + 1e-3))
 
 
 @pytest.mark.skipif(BilinearOp is None, reason="needs tangermeme >= 1.5")
@@ -408,13 +419,63 @@ def test_deep_lift_shap_shape_matches_tangermeme(hypothetical):
         expected.append(tm_deep_lift_shap(
             _ShapeWrapper(model, W[i : i + 1]), X[i : i + 1], references=refs[i : i + 1],
             hypothetical=hypothetical, device="cpu", warning_threshold=1e9,
-            additional_nonlinear_ops={_Reciprocal: _nonlinear},
+            additional_nonlinear_ops={_Log: _nonlinear, _Exp: _nonlinear},
         ))
     got, deltas = deep_lift_shap(model, X, target="shape", references=refs,
                                  hypothetical=hypothetical, return_deltas=True,
                                  device="cpu")
     assert _rel(got, torch.cat(expected)) < 1e-10
     assert float(deltas.max()) < 1e-10
+
+
+def _shape_inputs(seed=0, S=3, K=4, n=50):
+    g = torch.Generator().manual_seed(seed)
+    yx = torch.rand(S, 1, n, generator=g, dtype=torch.float64) * 5
+    yr = torch.rand(S, K, n, generator=g, dtype=torch.float64) * 5
+    return yx, yr
+
+
+@pytest.mark.parametrize("zeros", ["none", "some references", "sparse references"])
+def test_shape_rule_is_conservative(zeros):
+    """The multipliers sum to T_x - T_r for every pair, including references
+    with no signal (u_r = 0) and references with signal only where the
+    sequence has none (also u_r = 0)."""
+    yx, yr = _shape_inputs()
+    if zeros == "some references":
+        yr[:, :2] = 0
+    elif zeros == "sparse references":
+        yx[..., :25] = 0
+        yr[..., 25:] = 0
+    Tx, Tr, g = fast._shape_rule(yx, yr)
+    assert torch.isfinite(g).all()
+    assert torch.allclose((g * (yx - yr)).sum(-1), Tx - Tr, rtol=0, atol=1e-12)
+    if zeros != "none":
+        assert (Tr[:, :2] == 0).all() if zeros == "some references" else (Tr == 0).all()
+
+
+def test_shape_rule_stays_bounded_for_references_without_signal():
+    """A reference that predicts (almost) nothing makes 1 / t_r ~ 1000. The
+    midpoint product rule's multipliers carried (1 / t_x + 1 / t_r) / 2, ~500
+    where 1 / t_x is ~0.01-0.3; the log-space rule's stay at the scale of
+    w / t_x."""
+    yx, yr = _shape_inputs(S=1, K=3)
+    yr[0, 0] = 0
+    yr[0, 1] = 1e-7
+    yr[0, 2] = 1e-3
+    Tx, Tr, g = fast._shape_rule(yx, yr)
+    tx = yx.sum(-1) + 1e-3
+    scale = float((yx / tx[..., None]).max() / tx.max())
+    assert float(g.abs().max()) < 20 * scale
+    assert torch.allclose((g * (yx - yr)).sum(-1), Tx - Tr, rtol=0, atol=1e-12)
+
+
+def test_shape_rule_float32_matches_float64():
+    yx, yr = _shape_inputs(seed=1)
+    yr[:, 0] = 0
+    yr[:, 1] = 1e-6
+    g64 = fast._shape_rule(yx, yr)[2]
+    g32 = fast._shape_rule(yx.float(), yr.float())[2].double()
+    assert _rel(g32, g64) < 1e-5
 
 
 # ----------------------------------------------------------------------- DFIM
@@ -444,7 +505,8 @@ def test_dfim_matches_tangermeme_per_substitution(target):
         model.eval()  # tangermeme leaves the model in train mode
         with torch.no_grad():
             y = model(z)[0]
-        return _ShapeWrapper(model, y / (y.sum(-1, keepdim=True) + 1e-3)), {_Reciprocal: _nonlinear}
+        wrapper = _ShapeWrapper(model, y / (y.sum(-1, keepdim=True) + 1e-3))
+        return wrapper, {_Log: _nonlinear, _Exp: _nonlinear}
 
     def attr(z, R):
         w, ops = wrapper(z)

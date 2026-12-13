@@ -463,6 +463,52 @@ def _profile_target(m, s, S, K, rule="product"):
     return y, g.reshape(S, K, Lo, C).transpose(-1, -2)
 
 
+def _shape_rule(yx, yr):
+    """The shape objective of `_shape_target` and its multipliers at the
+    profile outputs, for the sequence half: yx (S, 1, n) the sequence's ReLU
+    profile outputs, yr (S, K, n) its references'. Returns T_x (S, 1), T_r
+    (S, K) and the multipliers (S, K, n).
+
+    T = u / t, with u = w . y (w = y_x / t_x, the sequence's own normalized
+    profile, fixed) and t = sum(y) + 1e-3, is decomposed in log space,
+    T = exp(log u - log t), with the rescale rule at each log and at the exp
+    (falling back to the gradient at the sequence where an input moves by
+    < 1e-6). The multiplier at y_k is m_exp (m_log_u w_k - m_log_t), and the
+    multipliers sum exactly to T_x - T_r.
+
+    Unlike the midpoint product rule at u * (1 / t), whose multipliers carry
+    the mean of 1 / t_x and 1 / t_r, no multiplier grows as a reference's
+    total goes to 0 (a dinucleotide shuffle often predicts no signal at all,
+    making 1 / t_r = 1000: the multipliers then carry ~500 where 1 / t_x is
+    ~0.01-0.3, 10^3-10^4x too large, in pairs that cancel). Where a reference's u is 0 (its profile is 0 wherever the
+    sequence's is not), log u_r is -inf, and the multiplier is its limit,
+    w_k (T_x - T_r) / (u_x - u_r) = w_k / t_x. u_x = 0 implies w = 0 and so
+    u_r = 0, with multipliers 0."""
+
+    tx = yx.sum(-1) + _TRACK_EPS  # (S, 1)
+    tr = yr.sum(-1) + _TRACK_EPS  # (S, K)
+    w = yx / tx[..., None]
+    ux, ur = (w * yx).sum(-1), (w * yr).sum(-1)
+    Tx, Tr = ux / tx, ur / tr
+
+    def secant(dy, dx, grad):
+        small = dx.abs() < _RESCALE_EPS
+        return torch.where(small, grad.expand_as(dx), dy / torch.where(small, 1.0, dx))
+
+    zero = ur <= 0
+    tiny = torch.finfo(yx.dtype).tiny
+    lux = torch.log(ux.clamp_min(tiny))
+    lur = torch.log(torch.where(zero, 1.0, ur))
+    da = lux - lur
+    db = torch.log(tx) - torch.log(tr)
+    m_exp = secant(Tx - Tr, da - db, Tx)
+    m_a = secant(da, ux - ur, ux.clamp_min(tiny).reciprocal())
+    m_b = secant(db, tx - tr, tx.reciprocal())
+    g = (m_exp * m_a)[..., None] * w - (m_exp * m_b)[..., None]
+    g = torch.where(zero[..., None], w / tx[..., None], g)
+    return Tx, Tr, g
+
+
 def _shape_target(m, s, S, K):
     """As `_counts_target`, for the profile's shape: T = sum_j w_j p_j, with
     p = y / (sum(y) + 1e-3) the normalized profile (y the profile output, both
@@ -470,26 +516,12 @@ def _shape_target(m, s, S, K):
     weights w fixed to each sequence's own p. T measures how much signal falls
     where the sequence's prediction puts it; unlike `_profile_target`, it does
     not treat the (ReLU, sum-normalized) profile outputs as softmax logits.
-
-    Written as T = u v, u = w . y (linear), v = 1 / (sum(y) + 1e-3): the
-    midpoint product rule at the product and the rescale rule at the
-    reciprocal, so the multiplier at y_k is w_k v~ + u~ v' (~: the midpoint of
-    the sequence and the reference, v': the reciprocal's secant)."""
+    The rule at the profile outputs is `_shape_rule`'s."""
 
     zp = s["zp"]
-    y = F.relu(zp)
-    tot = y.sum(-1) + _TRACK_EPS
-    v = tot.reciprocal()
-    yx, yr = _split(y, S, K)  # (S, 1, n), (S, K, n)
-    vx, vr = _split(v, S, K)  # (S, 1), (S, K)
-    tx, tr = _split(tot, S, K)
-    w = yx * vx[..., None]  # each sequence's normalized profile, (S, 1, n)
-    ux, ur = (w * yx).sum(-1), (w * yr).sum(-1)
-    out = torch.cat([(ux * vx)[:, 0], (ur * vr).reshape(-1)])
-    d = tx - tr
-    small = d.abs() < _RESCALE_EPS
-    slope_v = torch.where(small, -(vx**2).expand_as(d), (vx - vr) / torch.where(small, 1.0, d))
-    g = w * (0.5 * (vx + vr))[..., None] + (0.5 * (ux + ur) * slope_v)[..., None]
+    yx, yr = _split(F.relu(zp), S, K)  # (S, 1, n), (S, K, n)
+    Tx, Tr, g = _shape_rule(yx, yr)
+    out = torch.cat([Tx[:, 0], Tr.reshape(-1)])
     zx, zr = _split(zp, S, K)
     g = _relu_rescale(g, zx, zr, _bn_scale(m.pbnorm))
     g = g @ m.plinear.weight
