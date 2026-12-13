@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.1] - 2026-12-12
 
 ### Fixed
 - `clipnet_tf_fast.deep_lift_shap(target="shape")` (and `dfim`/`dfim_shuffle` with `target="shape"`, `clipnet_tf attribute -a shape`): the shape objective `T = u / t` (`u = w . y`, `t = sum(y) + 1e-3`) is now attributed in log space, `exp(log u - log t)`, with the rescale rule at each log and at the exp. The midpoint product rule at `u * (1 / t)` gave every multiplier the mean of `1 / t_x` and `1 / t_r`. For a reference that predicts no signal (`t_r = 1e-3`, common among dinucleotide shuffles), that put ~500 where `1 / t_x` is ~0.01-0.3, making the multipliers 10^3-10^4x too large, in pairs that cancel. In PRO-cap attributions of ~186,000 SNPs, about 0.2% had a base attribution above 1 (up to 35), while `T` is at most 1. The new rule is exactly conservative, and its multipliers are bounded when a reference's profile is 0, where they take their limit `w / t_x`. Shape attributions made with 0.9.0 change.
