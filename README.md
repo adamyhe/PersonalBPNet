@@ -3,6 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/personalbpnet.svg)](https://pypi.org/project/personalbpnet/)
 [![CI](https://github.com/adamyhe/PersonalBPNet/actions/workflows/ci.yml/badge.svg)](https://github.com/adamyhe/PersonalBPNet/actions/workflows/ci.yml)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/personalbpnet?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/personalbpnet)
+[![Nature Genetics](https://img.shields.io/badge/Nature%20Genetics-10.1038%2Fs41588--026--02865--8-blue)](https://doi.org/10.1038/s41588-026-02865-8)
 
 A PyTorch library of [BPNet](https://github.com/jmschrei/bpnet-lite)-family models for predicting base-resolution genomic signal (e.g., PRO-cap read coverage) from DNA sequence, plus CLI tools for prediction and attribution.
 
