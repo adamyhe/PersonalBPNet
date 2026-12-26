@@ -49,7 +49,7 @@ This works for all models trained using the `rnn_v10` architecture in the [origi
 - [K562 PRO-cap models](https://zenodo.org/records/14037356) (fine-tuned from the above),
 - [ablated LCL PRO-cap models](https://zenodo.org/records/14037356).
 
-For a full worked example, see the [Google Colab notebook](https://github.com/Danko-Lab/clipnet/blob/main/clipnet_basic_tutorial.ipynb) from the original TensorFlow CLIPNET repo.
+For a full worked example, see the [Google Colab tutorial](https://colab.research.google.com/drive/1ojhoKC5IjHjjxltZdAktSkuNFU0Wvjce?usp=sharing) (also on GitHub in [Danko-Lab/clipnet](https://github.com/Danko-Lab/clipnet/blob/main/clipnet_basic_tutorial.ipynb)), which uses this PersonalBPNet port.
 
 `personal_bpnet.clipnet_tf_fast` has interpretation engines written for this architecture:
 
