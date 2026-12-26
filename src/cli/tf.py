@@ -18,7 +18,12 @@ from sklearn.linear_model import LinearRegression
 from tangermeme.io import extract_loci
 from tangermeme.predict import predict
 
-from personal_bpnet.clipnet_tensorflow import CLIPNET_TF, TwoHotToOneHot
+from personal_bpnet.clipnet_tensorflow import (
+    CLIPNET_TF,
+    DEFAULT_HF_REPO,
+    TwoHotToOneHot,
+    resolve_pretrained_paths,
+)
 from personal_bpnet.clipnet_tf_fast import deep_lift_shap as fast_deep_lift_shap
 from personal_bpnet.clipnet_tf_fast import dfim as fast_dfim
 from personal_bpnet.clipnet_tf_fast import dfim_extrema
@@ -31,7 +36,6 @@ from ._common import (
     build_parent_parser,
     load_ensemble,
     resolve_device,
-    resolve_model_paths,
     set_cpu_threads,
 )
 
@@ -56,6 +60,24 @@ def _parent_parser():
     own copy to change the -bs default on."""
 
     parser_parent = build_parent_parser()
+    for action in parser_parent._actions:
+        if action.dest == "model_fname":
+            action.required = False
+            action.default = DEFAULT_HF_REPO
+            action.help = (
+                "Path to a local model directory (containing fold_1.h5..fold_9.h5), "
+                "a single .h5 file, or a Hugging Face repo/file (e.g. "
+                "'adamyhe/clipnet', 'hf://adamyhe/clipnet', or "
+                "'hf://adamyhe/clipnet/fold_1.h5'). Defaults to 'adamyhe/clipnet' "
+                "(auto-downloaded and cached via huggingface_hub)."
+            )
+    parser_parent.add_argument(
+        "--revision",
+        type=str,
+        default=None,
+        help="Hugging Face revision (branch, tag, or commit hash) when loading "
+        "weights from the Hub. Ignored for local paths.",
+    )
     parser_parent.add_argument(
         "--counts_head_only",
         action="store_true",
@@ -381,7 +403,9 @@ def cli():
 
     # MAIN CODE ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    model_paths = resolve_model_paths(args.model_fname, pattern="fold_{i}.h5")
+    model_paths = resolve_pretrained_paths(
+        args.model_fname, pattern="fold_{i}.h5", revision=args.revision
+    )
     set_cpu_threads()
     device = resolve_device()
     # PyTorch defaults cuDNN convolutions to TF32 on Ampere+; keep full float32

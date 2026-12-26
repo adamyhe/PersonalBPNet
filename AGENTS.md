@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents when working with code in this repository.
 
 ## Installation
 
@@ -8,14 +8,14 @@ This repo uses [uv](https://docs.astral.sh/uv/) for local development. It uses a
 
 ```sh
 uv sync                       # create .venv and install core deps from uv.lock
-uv sync --extra tf            # also install h5py, for TF weight loading
+uv sync --extra tf            # also install h5py and huggingface-hub, for TF weight loading
 uv run clipnet -h             # run CLI commands inside the managed environment
 uv run python                 # or drop into a Python shell with the package importable
 ```
 
 Run `uv lock` after changing dependencies in `pyproject.toml` to refresh `uv.lock`. As a plain dependency (not for local dev), the package installs via `uv add personalbpnet` or `pip install personalbpnet` (PyPI) — see `CONTRIBUTING.md` for the from-source workflow above.
 
-Core dependencies: `bpnet-lite>=1.0.0`, `tangermeme>=1.0.0`, `pyfaidx`, `numba`. The `[tf]` extra installs `h5py`, required only for `CLIPNET_TF.from_tf()` (imported lazily inside that method, so the base install never requires `h5py`).
+Core dependencies: `bpnet-lite>=1.0.0`, `tangermeme>=1.0.0`, `pyfaidx`, `numba`. The `[tf]` extra installs `h5py` and `huggingface-hub`, required only for `CLIPNET_TF.from_tf()` / `from_pretrained()` / `from_pretrained_ensemble()` (imported lazily inside those helpers, so the base install never requires either).
 
 ## CLI Commands
 
@@ -23,9 +23,9 @@ Core dependencies: `bpnet-lite>=1.0.0`, `tangermeme>=1.0.0`, `pyfaidx`, `numba`.
 clipnet predict -f genome.fa -b regions.bed -o out.npz -m model_dir/
 clipnet predict_tss -f genome.fa -b regions.bed -o out.npz -m model_dir/
 clipnet attribute -f genome.fa -b regions.bed -o out.npz -m model_dir/ -a counts
-clipnet_tf ...   # same interface, for TF-ported models
-clipnet_tf ism -f genome.fa -b regions.bed -o out.npz -m model_dir/ -a counts   # TF-only: incremental ISM
-clipnet_tf pisa -f genome.fa -b regions.bed -o out.npz -m model_dir/ --strand plus   # TF-only: PISA
+clipnet_tf ...   # same interface, for TF-ported models (-m optional; defaults to adamyhe/clipnet on HF)
+clipnet_tf ism -f genome.fa -b regions.bed -o out.npz -a counts   # TF-only: incremental ISM
+clipnet_tf pisa -f genome.fa -b regions.bed -o out.npz --strand plus   # TF-only: PISA
 
 pausenet predict -f genome.fa -b regions.bed -o out.npz -m model.torch
 pausenet attribute -f genome.fa -b regions.bed -o out.npz -m model.torch
@@ -37,7 +37,7 @@ Model directories are expected to contain files named `f1.torch` through `f9.tor
 
 `src/cli/clipnet.py`, `src/cli/pausenet.py`, and `src/cli/tf.py` each define a single `cli()` function using `argparse` subparsers (`predict`, `predict_tss`, `attribute`; `tf.py` also has `ism`, `pisa`, `dfim` and `dfim_shuffle`). Shared scaffolding lives in `src/cli/_common.py`:
 - `build_parent_parser()` / `add_shape_args()` / `add_attribute_args()` — the common `-f/-b/-o/-m/-c/-bs/-v`, `--in_window/--out_window/--n_filters/--n_layers`, and `-a/-s/-y/-n/-r` argparse groups, reused across subcommands and CLIs.
-- `resolve_model_paths()` — expands a model directory into its `f1.torch..f9.torch` (or `fold_{i}.h5` for the TF CLI) replicate paths, or passes through a single file.
+- `resolve_model_paths()` — expands a model directory into its `f1.torch..f9.torch` replicate paths, or passes through a single file. `clipnet_tf` uses `personal_bpnet.clipnet_tensorflow.resolve_pretrained_paths()`, which additionally resolves Hugging Face repo IDs and `hf://` URIs (defaulting `-m` to `adamyhe/clipnet`).
 - `load_ensemble()` / `load_torch_model()` — a generator that loads one replicate at a time (freeing it before the next is loaded, to avoid VRAM buildup) and handles the "bare state dict vs. full serialized module" checkpoint ambiguity.
 - `average_profile_and_counts()` — ensembles per-replicate `(profile_logits, log_counts)` predictions by averaging the raw logits and log-counts *before* applying softmax/exp, then rescaling. Averaging after the nonlinearity (i.e. averaging already-softmaxed, already-rescaled per-replicate tracks) biases the ensembled profile toward uniformity whenever replicates disagree — always average before the nonlinearity when ensembling logit-space or log-space model outputs.
 
@@ -57,7 +57,7 @@ This is a PyTorch genomics deep learning library extending [bpnetlite](https://g
 
 **`src/personal_bpnet/procapnet.py`** — `ProCapNet(bpnetlite.bpnet.BPNet)`: subclass with per-position masking in the profile loss, which improves model attributions. Forward pass is identical to BPNet, so weights are interchangeable with plain `BPNet` checkpoints. Differences from BPNet defaults: adds masked profile loss, `count_loss_weight=100` (vs bpnetlite's `1`), and `n_filters=512`. The `y_has_mask` param (default `True`): training `y` must have shape `(batch, n_outputs+1, out_len)` where the final channel is a boolean mask; `y_valid` must have shape `(batch, n_outputs, out_len)` with no mask channel.
 
-**`src/personal_bpnet/clipnet_tensorflow.py`** — `CLIPNET_TF`: Faithfully ports the original TensorFlow `rnn_v10` CLIPNET architecture to PyTorch using `from_tf(filename)`. A genuinely different architecture from the PyTorch `CLIPNET` above (uses MaxPool, ELU, 1000 bp input → 500 bp output, two-hot encoded inputs) — not a `BPNet` subclass. `TwoHotToOneHot` wrapper multiplies inputs by 2 for compatibility with one-hot pipelines.
+**`src/personal_bpnet/clipnet_tensorflow.py`** — `CLIPNET_TF`: Faithfully ports the original TensorFlow `rnn_v10` CLIPNET architecture to PyTorch using `from_tf(filename)`, `from_pretrained(...)`, and `from_pretrained_ensemble(...)` (auto-downloading and caching `fold_1.h5`..`fold_9.h5` from Hugging Face `adamyhe/clipnet` by default via `huggingface_hub`). A genuinely different architecture from the PyTorch `CLIPNET` above (uses MaxPool, ELU, 1000 bp input → 500 bp output, two-hot encoded inputs) — not a `BPNet` subclass. `TwoHotToOneHot` wrapper multiplies inputs by 2 for compatibility with one-hot pipelines.
 
 **`src/personal_bpnet/clipnet_tf_fast.py`** — architecture-specific interpretation engines for `CLIPNET_TF` (not re-exported at the top level; import from the submodule):
 - `deep_lift_shap(model, X, target="counts"|"profile"|"shape", ...)`: equals tangermeme's `deep_lift_shap` on `CountWrapper(model)` (or the `ProfileWrapper` summary) with the same seeded references, but uses a hand-written forward over joint rows `[x_0..x_{S-1}, r_00..r_{S-1,K-1}]` (each sequence forwarded once) and a hand-written backward over only the sequence half of each pair, with no hooks. The rules (rescale at ELU/ReLU, tangermeme's max-pool rule, and for the profile tangermeme >= 1.5's softmax + midpoint product rules) are plain tensor functions fused via `_fused`: with `torch.compile` where Triton runs (CUDA capability >= 7.0, torch >= 2.6), and with `torch.jit.script` elsewhere (TorchScript's fuser also runs on the lab's Pascal GPUs, where Triton can't). `compile=None/True/False` selects the mode (`_resolve_compile`). Both specialize on shape, so the last step is padded to the full step size. The default step size (`_default_batch_size`) is the smallest that saturates the GPU (`_ROWS_PER_SM`, measured on a TITAN X), since peak memory is linear in it (~70 MiB a sequence at 20 shuffles) and larger steps aren't faster. `profile_rule="rescale"` reproduces the old bpnet-lite `_ProfileLogitScaling` + `_nonlinear` behavior. `target="shape"` (`_shape_target`) attributes `sum_j w_j p_j`, with p the sum-normalized profile and w fixed to the sequence's own p: CLIPNET's profile is ReLU + sum-normalized, not a softmax, so prefer it over the softmax summary for profile attributions.
@@ -97,7 +97,7 @@ DataLoader batches are expected as tuples:
 
 User-facing documentation lives in `docs/` (one file per model, plus `cli.md`), with `README.md` kept as a short pointer/overview (install instructions live directly in the README, since they're the first thing a new user needs) — add new user-facing content to `docs/`, not the README. Installing from source / local development lives in `CONTRIBUTING.md`, not `docs/`. `.github/workflows/publish.yml` builds and publishes to PyPI via `uv build`/`uv publish` (OIDC trusted publishing, no stored token) on GitHub Release; it calls `ci.yml` as a reusable workflow first (`workflow_call`) so a release can't publish without the full test matrix passing.
 
-`CITATION.cff` (validated with `uvx cffconvert --validate -i CITATION.cff`) lists the BPNet, CLIPNET, and ProCapNet papers under `references`, alongside the software's own metadata — GitHub surfaces this automatically as a "Cite this repository" widget. Update it if the version, authors, or cited papers change.
+`CITATION.cff` (validated with `uvx cffconvert --validate -i CITATION.cff`) lists the *Nature Genetics* CLIPNET paper under `preferred-citation` and the BPNet and ProCapNet papers under `references`, alongside the software's own metadata — GitHub surfaces this automatically as a "Cite this repository" widget. Update it if the version, authors, or cited papers change.
 
 ### Checkpoint format
 

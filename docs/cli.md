@@ -9,7 +9,7 @@ Every subcommand of every CLI accepts:
 | `-f, --fa_fname` | Path to an uncompressed FASTA file (required). |
 | `-b, --bed_fname` | Path to a BED file of regions to predict/attribute (required). |
 | `-o, --out_fname` | Path to the output `.npz` file (required). |
-| `-m, --model_fname` | Path to a model directory (containing `f1.torch`..`f9.torch`, averaged across all 9) or to a single model file. |
+| `-m, --model_fname` | Path to a model directory (containing `f1.torch`..`f9.torch`, averaged across all 9) or to a single model file. Optional in `clipnet_tf`, where it defaults to `adamyhe/clipnet` on Hugging Face. |
 | `-c, --chroms` | Restrict to specific chromosomes. Defaults to all. |
 | `-bs, --batch_size` | Batch size, to control VRAM usage. Default 16. |
 | `-v, --verbose` | Print progress bars. |
@@ -44,15 +44,20 @@ Same shape as `clipnet`, but for [PauseNet](pausenet.md)'s single-scalar-per-loc
 ## `clipnet_tf`
 
 ```sh
+# Uses the 9-fold ensemble from Hugging Face (adamyhe/clipnet) by default
+clipnet_tf predict -f genome.fa -b regions.bed -o out.npz
+clipnet_tf attribute -f genome.fa -b regions.bed -o out.npz
+clipnet_tf ism -f genome.fa -b regions.bed -o out.npz
+clipnet_tf pisa -f genome.fa -b regions.bed -o out.npz --strand plus
+clipnet_tf dfim -f genome.fa -b regions.bed -o out.npz --start 400 --end 600
+clipnet_tf dfim_shuffle -f genome.fa -b regions.bed -o out.npz --start 465 --end 477
+
+# Or pass a local directory, local .h5 file, or another Hugging Face repo/file
 clipnet_tf predict -f genome.fa -b regions.bed -o out.npz -m model_dir/
-clipnet_tf attribute -f genome.fa -b regions.bed -o out.npz -m model_dir/
-clipnet_tf ism -f genome.fa -b regions.bed -o out.npz -m model_dir/
-clipnet_tf pisa -f genome.fa -b regions.bed -o out.npz -m model_dir/ --strand plus
-clipnet_tf dfim -f genome.fa -b regions.bed -o out.npz -m model_dir/ --start 400 --end 600
-clipnet_tf dfim_shuffle -f genome.fa -b regions.bed -o out.npz -m model_dir/ --start 465 --end 477
+clipnet_tf predict -f genome.fa -b regions.bed -o out.npz -m hf://adamyhe/clipnet/fold_1.h5
 ```
 
-For [TensorFlow-ported CLIPNET models](clipnet-tf.md) — model directories are expected to contain `fold_1.h5`..`fold_9.h5`. Input/output windows are fixed at 1000/500 bp (the original architecture's shape), so there are no `--in_window`/`--n_filters`/etc. flags. Pass `--counts_head_only` for counts-only ("PauseNet"-style) TF models.
+For [TensorFlow-ported CLIPNET models](clipnet-tf.md) — `-m/--model_fname` is optional and defaults to `adamyhe/clipnet`, which automatically downloads and caches `fold_1.h5`..`fold_9.h5` from Hugging Face via `huggingface_hub`. You can also pass a local directory containing `fold_1.h5`..`fold_9.h5`, a single local `.h5` file, another `owner/repo` ID, or a `hf://owner/repo[/file.h5]` URI (with optional `--revision` or `repo@revision`). Input/output windows are fixed at 1000/500 bp (the original architecture's shape), so there are no `--in_window`/`--n_filters`/etc. flags. Pass `--counts_head_only` for counts-only ("PauseNet"-style) TF models.
 
 `clipnet_tf attribute` runs the CLIPNET_TF-specific DeepLIFT/SHAP engine ([details](clipnet-tf.md#fast-deepliftshap-ism-and-pisa)), which computes the same attributions as tangermeme's `deep_lift_shap` (same references for a given `-r/--random_state`) 4.6x faster than tangermeme at its fastest batch size, and 9x faster than at its default, on an RTX 3080 (3.4x on a TITAN X). Two differences from the other CLIs:
 

@@ -5,7 +5,176 @@
 A class for importing CLIPNET models trained in TensorFlow into PyTorch.
 """
 
+import os
+import re
+
 import torch
+
+DEFAULT_HF_REPO = "adamyhe/clipnet"
+DEFAULT_N_FOLDS = 9
+DEFAULT_FOLD_PATTERN = "fold_{i}.h5"
+
+_HF_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+_LOCAL_WEIGHT_SUFFIXES = (".h5", ".hdf5", ".torch", ".pt", ".pth")
+
+
+def is_hf_source(source):
+    """Return True if `source` looks like a Hugging Face repo ID or `hf://` URI.
+
+    Existing local paths (files or directories) always return False. Paths that
+    start with `.`, `/`, or `~`, contain backslashes, or end with a weight-file
+    extension (e.g. `.h5`, `.torch`) also return False so typos in local paths
+    raise FileNotFoundError instead of querying the Hub.
+    """
+    if not isinstance(source, str):
+        return False
+    if source.startswith("hf://"):
+        return True
+    if os.path.exists(source):
+        return False
+    if "\\" in source:
+        return False
+    if "@" in source:
+        base, rev = source.split("@", 1)
+        if not rev:
+            return False
+    else:
+        base = source
+    if base.startswith((".", "/", "~")):
+        return False
+    if base.lower().endswith(_LOCAL_WEIGHT_SUFFIXES):
+        return False
+    return bool(_HF_REPO_RE.match(base))
+
+
+def _parse_hf_spec(spec):
+    """Parse a Hugging Face repo ID or `hf://` URI into `(repo_id, filename, revision)`.
+
+    Accepted forms:
+      - `owner/repo` or `owner/repo@rev`
+      - `hf://owner/repo` or `hf://owner/repo@rev`
+      - `hf://owner/repo/path/to/file.h5` or `hf://owner/repo@rev/path/to/file.h5`
+    """
+    raw = spec[len("hf://") :] if spec.startswith("hf://") else spec
+    raw = raw.strip("/")
+    parts = raw.split("/")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise ValueError(
+            f"Invalid Hugging Face model identifier {spec!r}. "
+            "Expected 'owner/repo', 'hf://owner/repo', or 'hf://owner/repo/filename'."
+        )
+    owner, repo_part = parts[0], parts[1]
+    revision = None
+    if "@" in repo_part:
+        repo_name, revision = repo_part.split("@", 1)
+        if not repo_name or not revision:
+            raise ValueError(f"Invalid Hugging Face model identifier {spec!r}.")
+    else:
+        repo_name = repo_part
+    repo_id = f"{owner}/{repo_name}"
+    filename = "/".join(parts[2:]) or None
+    return repo_id, filename, revision
+
+
+def _merge_revision(explicit_revision, parsed_revision):
+    if (
+        explicit_revision is not None
+        and parsed_revision is not None
+        and explicit_revision != parsed_revision
+    ):
+        raise ValueError(
+            f"Conflicting revisions: {explicit_revision!r} vs {parsed_revision!r}."
+        )
+    return explicit_revision if explicit_revision is not None else parsed_revision
+
+
+def _download_hf_file(
+    repo_id,
+    filename,
+    *,
+    revision=None,
+    cache_dir=None,
+    token=None,
+    local_files_only=False,
+):
+    """Download and cache a single file from Hugging Face Hub."""
+    try:
+        from huggingface_hub import hf_hub_download
+    except ImportError as e:
+        raise ImportError(
+            "Downloading CLIPNET_TF weights from Hugging Face requires "
+            "`huggingface-hub`. Install it with `pip install 'personalbpnet[tf]'` "
+            "(or `uv add 'personalbpnet[tf]'`)."
+        ) from e
+
+    return hf_hub_download(
+        repo_id=repo_id,
+        filename=filename,
+        revision=revision,
+        cache_dir=cache_dir,
+        token=token,
+        local_files_only=local_files_only,
+    )
+
+
+def resolve_pretrained_paths(
+    source=DEFAULT_HF_REPO,
+    *,
+    folds=None,
+    pattern=DEFAULT_FOLD_PATTERN,
+    revision=None,
+    cache_dir=None,
+    token=None,
+    local_files_only=False,
+):
+    """Resolve a local path or Hugging Face repo/URI to a list of local `.h5` paths.
+
+    - If `source` is a Hugging Face repo (`owner/repo` or `hf://owner/repo`),
+      downloads and caches `pattern.format(i=i)` for each fold in `folds`
+      (default 1..9).
+    - If `source` is a Hugging Face file URI (`hf://owner/repo/fold_1.h5`),
+      downloads and caches that single file (requires `folds=None`).
+    - If `source` is an existing local directory, expands it to
+      `pattern.format(i=i)` for each fold in `folds` (default 1..9).
+    - Otherwise returns `[os.fspath(source)]` unchanged.
+    """
+    fold_list = (
+        list(range(1, DEFAULT_N_FOLDS + 1)) if folds is None else list(folds)
+    )
+    if is_hf_source(source):
+        repo_id, filename, parsed_rev = _parse_hf_spec(source)
+        rev = _merge_revision(revision, parsed_rev)
+        if filename is not None:
+            if folds is not None:
+                raise ValueError(
+                    f"Cannot specify `folds` when source {source!r} points to a single file."
+                )
+            return [
+                _download_hf_file(
+                    repo_id,
+                    filename,
+                    revision=rev,
+                    cache_dir=cache_dir,
+                    token=token,
+                    local_files_only=local_files_only,
+                )
+            ]
+        return [
+            _download_hf_file(
+                repo_id,
+                pattern.format(i=i),
+                revision=rev,
+                cache_dir=cache_dir,
+                token=token,
+                local_files_only=local_files_only,
+            )
+            for i in fold_list
+        ]
+
+    path = os.fspath(source)
+    if os.path.isdir(path):
+        return [os.path.join(path, pattern.format(i=i)) for i in fold_list]
+    return [path]
 
 
 def _namer(prefix, suffix):
@@ -217,8 +386,10 @@ class CLIPNET_TF(torch.nn.Module):
 
         Parameters
         ----------
-        filename: str
-                The name of the h5 file that stores the trained model parameters.
+        filename: str or os.PathLike
+                The path to the `.h5` file storing the trained model parameters,
+                or a Hugging Face file URI such as
+                `'hf://adamyhe/clipnet/fold_1.h5'`.
         counts_head_only: bool
                 Use this flag to load a model with only the counts head. This is mostly
                 used for "PauseNet" models, which trim the profile head and fine-tune
@@ -231,127 +402,276 @@ class CLIPNET_TF(torch.nn.Module):
         """
         import h5py
 
-        h5 = h5py.File(filename, "r")
-        w = h5["model_weights"]
+        if isinstance(filename, str) and filename.startswith("hf://"):
+            repo_id, hf_filename, rev = _parse_hf_spec(filename)
+            if hf_filename is None:
+                raise ValueError(
+                    f"Expected a file path inside {filename!r} "
+                    f"(e.g. 'hf://{repo_id}/fold_1.h5'), or use "
+                    "CLIPNET_TF.from_pretrained()."
+                )
+            filename = _download_hf_file(repo_id, hf_filename, revision=rev)
+
         k, b, mm, mv = "kernel:0", "bias:0", "moving_mean:0", "moving_variance:0"
+        model = cls(counts_head_only=counts_head_only)
 
-        model = CLIPNET_TF(counts_head_only=counts_head_only)
+        with h5py.File(filename, "r") as h5:
+            w = h5["model_weights"]
 
-        ibnorm = _namer("batch_normalization", "")
-        model.ibnorm.weight.data = _convert_b(w[ibnorm]["gamma:0"])
-        model.ibnorm.bias.data = _convert_b(w[ibnorm]["beta:0"])
-        model.ibnorm.running_mean = _convert_b(w[ibnorm][mm])
-        model.ibnorm.running_var = _convert_b(w[ibnorm][mv])
-        model.ibnorm.running_mean.requires_grad = False
-        model.ibnorm.running_var.requires_grad = False
-        model.ibnorm.eps = 0.001
-        model.ibnorm.momentum = 0.99
+            ibnorm = _namer("batch_normalization", "")
+            model.ibnorm.weight.data = _convert_b(w[ibnorm]["gamma:0"])
+            model.ibnorm.bias.data = _convert_b(w[ibnorm]["beta:0"])
+            model.ibnorm.running_mean = _convert_b(w[ibnorm][mm])
+            model.ibnorm.running_var = _convert_b(w[ibnorm][mv])
+            model.ibnorm.running_mean.requires_grad = False
+            model.ibnorm.running_var.requires_grad = False
+            model.ibnorm.eps = 0.001
+            model.ibnorm.momentum = 0.99
 
-        iconv = _namer("conv1d", "")
-        model.iconv.weight.data = _convert_w(w[iconv][k])
-        model.iconv.bias.data = _convert_b(w[iconv][b])
+            iconv = _namer("conv1d", "")
+            model.iconv.weight.data = _convert_w(w[iconv][k])
+            model.iconv.bias.data = _convert_b(w[iconv][b])
 
-        ibn = _namer("batch_normalization", "_1")
-        model.ibn.weight.data = _convert_b(w[ibn]["gamma:0"])
-        model.ibn.bias.data = _convert_b(w[ibn]["beta:0"])
-        model.ibn.running_mean = _convert_b(w[ibn][mm])
-        model.ibn.running_var = _convert_b(w[ibn][mv])
-        model.ibn.running_mean.requires_grad = False
-        model.ibn.running_var.requires_grad = False
-        model.ibn.eps = 0.001
-        model.ibn.momentum = 0.99
+            ibn = _namer("batch_normalization", "_1")
+            model.ibn.weight.data = _convert_b(w[ibn]["gamma:0"])
+            model.ibn.bias.data = _convert_b(w[ibn]["beta:0"])
+            model.ibn.running_mean = _convert_b(w[ibn][mm])
+            model.ibn.running_var = _convert_b(w[ibn][mv])
+            model.ibn.running_mean.requires_grad = False
+            model.ibn.running_var.requires_grad = False
+            model.ibn.eps = 0.001
+            model.ibn.momentum = 0.99
 
-        sconv = _namer("conv1d", "_1")
-        model.sconv.weight.data = _convert_w(w[sconv][k])
-        model.sconv.bias.data = _convert_b(w[sconv][b])
+            sconv = _namer("conv1d", "_1")
+            model.sconv.weight.data = _convert_w(w[sconv][k])
+            model.sconv.bias.data = _convert_b(w[sconv][b])
 
-        sbn = _namer("batch_normalization", "_2")
-        model.sbnorm.weight.data = _convert_b(w[sbn]["gamma:0"])
-        model.sbnorm.bias.data = _convert_b(w[sbn]["beta:0"])
-        model.sbnorm.running_mean = _convert_b(w[sbn][mm])
-        model.sbnorm.running_var = _convert_b(w[sbn][mv])
-        model.sbnorm.running_mean.requires_grad = False
-        model.sbnorm.running_var.requires_grad = False
-        model.sbnorm.eps = 0.001
-        model.sbnorm.momentum = 0.99
+            sbn = _namer("batch_normalization", "_2")
+            model.sbnorm.weight.data = _convert_b(w[sbn]["gamma:0"])
+            model.sbnorm.bias.data = _convert_b(w[sbn]["beta:0"])
+            model.sbnorm.running_mean = _convert_b(w[sbn][mm])
+            model.sbnorm.running_var = _convert_b(w[sbn][mv])
+            model.sbnorm.running_mean.requires_grad = False
+            model.sbnorm.running_var.requires_grad = False
+            model.sbnorm.eps = 0.001
+            model.sbnorm.momentum = 0.99
 
-        rconv = _namer("conv1d", "_2")
-        model.rconv.weight.data = _convert_w(w[rconv][k])
-        model.rconv.bias.data = _convert_b(w[rconv][b])
+            rconv = _namer("conv1d", "_2")
+            model.rconv.weight.data = _convert_w(w[rconv][k])
+            model.rconv.bias.data = _convert_b(w[rconv][b])
 
-        for i in range(1, 9 + 1):
-            rconv = _namer("conv1d", f"_{i + 2}")
-            model.rconvs[i - 1].weight.data = _convert_w(w[rconv][k])
-            model.rconvs[i - 1].bias.data = _convert_b(w[rconv][b])
+            for i in range(1, 9 + 1):
+                rconv = _namer("conv1d", f"_{i + 2}")
+                model.rconvs[i - 1].weight.data = _convert_w(w[rconv][k])
+                model.rconvs[i - 1].bias.data = _convert_b(w[rconv][b])
 
-            rbn = _namer("batch_normalization", f"_{(2 * i - 1) + 2}")
-            model.rbnorms[i - 1].weight.data = _convert_b(w[rbn]["gamma:0"])
-            model.rbnorms[i - 1].bias.data = _convert_b(w[rbn]["beta:0"])
-            model.rbnorms[i - 1].running_mean = _convert_b(w[rbn][mm])
-            model.rbnorms[i - 1].running_var = _convert_b(w[rbn][mv])
-            model.rbnorms[i - 1].running_mean.requires_grad = False
-            model.rbnorms[i - 1].running_var.requires_grad = False
-            model.rbnorms[i - 1].eps = 0.001
-            model.rbnorms[i - 1].momentum = 0.99
+                rbn = _namer("batch_normalization", f"_{(2 * i - 1) + 2}")
+                model.rbnorms[i - 1].weight.data = _convert_b(w[rbn]["gamma:0"])
+                model.rbnorms[i - 1].bias.data = _convert_b(w[rbn]["beta:0"])
+                model.rbnorms[i - 1].running_mean = _convert_b(w[rbn][mm])
+                model.rbnorms[i - 1].running_var = _convert_b(w[rbn][mv])
+                model.rbnorms[i - 1].running_mean.requires_grad = False
+                model.rbnorms[i - 1].running_var.requires_grad = False
+                model.rbnorms[i - 1].eps = 0.001
+                model.rbnorms[i - 1].momentum = 0.99
 
-            skipbn = _namer("batch_normalization", f"_{(2 * i - 1) + 3}")
-            model.skipbnorms[i - 1].weight.data = _convert_b(w[skipbn]["gamma:0"])
-            model.skipbnorms[i - 1].bias.data = _convert_b(w[skipbn]["beta:0"])
-            model.skipbnorms[i - 1].running_mean = _convert_b(w[skipbn][mm])
-            model.skipbnorms[i - 1].running_var = _convert_b(w[skipbn][mv])
-            model.skipbnorms[i - 1].running_mean.requires_grad = False
-            model.skipbnorms[i - 1].running_var.requires_grad = False
-            model.skipbnorms[i - 1].eps = 0.001
-            model.skipbnorms[i - 1].momentum = 0.99
+                skipbn = _namer("batch_normalization", f"_{(2 * i - 1) + 3}")
+                model.skipbnorms[i - 1].weight.data = _convert_b(w[skipbn]["gamma:0"])
+                model.skipbnorms[i - 1].bias.data = _convert_b(w[skipbn]["beta:0"])
+                model.skipbnorms[i - 1].running_mean = _convert_b(w[skipbn][mm])
+                model.skipbnorms[i - 1].running_var = _convert_b(w[skipbn][mv])
+                model.skipbnorms[i - 1].running_mean.requires_grad = False
+                model.skipbnorms[i - 1].running_var.requires_grad = False
+                model.skipbnorms[i - 1].eps = 0.001
+                model.skipbnorms[i - 1].momentum = 0.99
 
-        if counts_head_only:
-            clinear = _namer("new_dense", "")
-            model.clinear.weight.data = torch.nn.Parameter(
-                torch.tensor(w[clinear][k][:].T)
-            )
-            model.clinear.bias.data = _convert_b(w[clinear][b])
+            if counts_head_only:
+                clinear = _namer("new_dense", "")
+                model.clinear.weight.data = torch.nn.Parameter(
+                    torch.tensor(w[clinear][k][:].T)
+                )
+                model.clinear.bias.data = _convert_b(w[clinear][b])
 
-            cbn = _namer("new_batch_normalization", "")
-            model.cbnorm.weight.data = _convert_b(w[cbn]["gamma:0"])
-            model.cbnorm.bias.data = _convert_b(w[cbn]["beta:0"])
-            model.cbnorm.running_mean = _convert_b(w[cbn][mm])
-            model.cbnorm.running_var = _convert_b(w[cbn][mv])
-            model.cbnorm.running_mean.requires_grad = False
-            model.cbnorm.running_var.requires_grad = False
-            model.cbnorm.eps = 0.001
-            model.cbnorm.momentum = 0.99
+                cbn = _namer("new_batch_normalization", "")
+                model.cbnorm.weight.data = _convert_b(w[cbn]["gamma:0"])
+                model.cbnorm.bias.data = _convert_b(w[cbn]["beta:0"])
+                model.cbnorm.running_mean = _convert_b(w[cbn][mm])
+                model.cbnorm.running_var = _convert_b(w[cbn][mv])
+                model.cbnorm.running_mean.requires_grad = False
+                model.cbnorm.running_var.requires_grad = False
+                model.cbnorm.eps = 0.001
+                model.cbnorm.momentum = 0.99
 
-        else:
-            plinear = _namer("dense", "")
-            model.plinear.weight.data = torch.nn.Parameter(
-                torch.tensor(w[plinear][k][:].T)
-            )
-            model.plinear.bias.data = _convert_b(w[plinear][b])
+            else:
+                plinear = _namer("dense", "")
+                model.plinear.weight.data = torch.nn.Parameter(
+                    torch.tensor(w[plinear][k][:].T)
+                )
+                model.plinear.bias.data = _convert_b(w[plinear][b])
 
-            pbn = _namer("batch_normalization", "_21")
-            model.pbnorm.weight.data = _convert_b(w[pbn]["gamma:0"])
-            model.pbnorm.bias.data = _convert_b(w[pbn]["beta:0"])
-            model.pbnorm.running_mean = _convert_b(w[pbn][mm])
-            model.pbnorm.running_var = _convert_b(w[pbn][mv])
-            model.pbnorm.running_mean.requires_grad = False
-            model.pbnorm.running_var.requires_grad = False
-            model.pbnorm.eps = 0.001
-            model.pbnorm.momentum = 0.99
+                pbn = _namer("batch_normalization", "_21")
+                model.pbnorm.weight.data = _convert_b(w[pbn]["gamma:0"])
+                model.pbnorm.bias.data = _convert_b(w[pbn]["beta:0"])
+                model.pbnorm.running_mean = _convert_b(w[pbn][mm])
+                model.pbnorm.running_var = _convert_b(w[pbn][mv])
+                model.pbnorm.running_mean.requires_grad = False
+                model.pbnorm.running_var.requires_grad = False
+                model.pbnorm.eps = 0.001
+                model.pbnorm.momentum = 0.99
 
-            clinear = _namer("dense", "_1")
-            model.clinear.weight.data = torch.nn.Parameter(
-                torch.tensor(w[clinear][k][:].T)
-            )
-            model.clinear.bias.data = _convert_b(w[clinear][b])
+                clinear = _namer("dense", "_1")
+                model.clinear.weight.data = torch.nn.Parameter(
+                    torch.tensor(w[clinear][k][:].T)
+                )
+                model.clinear.bias.data = _convert_b(w[clinear][b])
 
-            cbn = _namer("batch_normalization", "_22")
-            model.cbnorm.weight.data = _convert_b(w[cbn]["gamma:0"])
-            model.cbnorm.bias.data = _convert_b(w[cbn]["beta:0"])
-            model.cbnorm.running_mean = _convert_b(w[cbn][mm])
-            model.cbnorm.running_var = _convert_b(w[cbn][mv])
-            model.cbnorm.running_mean.requires_grad = False
-            model.cbnorm.running_var.requires_grad = False
-            model.cbnorm.eps = 0.001
-            model.cbnorm.momentum = 0.99
+                cbn = _namer("batch_normalization", "_22")
+                model.cbnorm.weight.data = _convert_b(w[cbn]["gamma:0"])
+                model.cbnorm.bias.data = _convert_b(w[cbn]["beta:0"])
+                model.cbnorm.running_mean = _convert_b(w[cbn][mm])
+                model.cbnorm.running_var = _convert_b(w[cbn][mv])
+                model.cbnorm.running_mean.requires_grad = False
+                model.cbnorm.running_var.requires_grad = False
+                model.cbnorm.eps = 0.001
+                model.cbnorm.momentum = 0.99
 
         return model
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        repo_id=DEFAULT_HF_REPO,
+        fold=1,
+        *,
+        filename=None,
+        revision=None,
+        cache_dir=None,
+        token=None,
+        local_files_only=False,
+        counts_head_only=False,
+    ):
+        """Download (if needed) and load a single pretrained `CLIPNET_TF` fold.
+
+        Weights are fetched from the Hugging Face Hub (default:
+        `adamyhe/clipnet`) and cached locally via `huggingface_hub`. Local
+        `.h5` files and local directories containing `fold_{i}.h5` are also
+        accepted.
+
+        Parameters
+        ----------
+        repo_id: str or os.PathLike
+                Hugging Face repo ID (`'adamyhe/clipnet'`, optionally with
+                `@revision`), `hf://` URI (`'hf://adamyhe/clipnet/fold_1.h5'`),
+                or local path to a `.h5` file or directory. Defaults to
+                `'adamyhe/clipnet'`.
+        fold: int
+                Fold index to load (1..9 for `adamyhe/clipnet`) when neither
+                `filename` nor a file-specific `hf://` URI is given. Defaults
+                to 1.
+        filename: str, optional
+                Explicit filename inside `repo_id` (overrides `fold`).
+        revision: str, optional
+                Hugging Face branch, tag, or commit hash.
+        cache_dir: str or os.PathLike, optional
+                Override the local Hugging Face cache directory.
+        token: str or bool, optional
+                Hugging Face authentication token (for private/gated repos).
+        local_files_only: bool
+                If True, only load from local cache without contacting the Hub.
+        counts_head_only: bool
+                Passed through to `from_tf()`.
+
+        Returns
+        -------
+        model: CLIPNET_TF
+        """
+        if not is_hf_source(repo_id):
+            path = os.fspath(repo_id)
+            if os.path.isdir(path):
+                target = (
+                    filename
+                    if filename is not None
+                    else DEFAULT_FOLD_PATTERN.format(i=fold)
+                )
+                path = os.path.join(path, target)
+            return cls.from_tf(path, counts_head_only=counts_head_only)
+
+        parsed_repo, parsed_filename, parsed_rev = _parse_hf_spec(repo_id)
+        rev = _merge_revision(revision, parsed_rev)
+        if (
+            filename is not None
+            and parsed_filename is not None
+            and filename != parsed_filename
+        ):
+            raise ValueError(
+                f"Conflicting filenames: {filename!r} vs {parsed_filename!r}."
+            )
+        target_file = (
+            filename or parsed_filename or DEFAULT_FOLD_PATTERN.format(i=fold)
+        )
+        local_path = _download_hf_file(
+            parsed_repo,
+            target_file,
+            revision=rev,
+            cache_dir=cache_dir,
+            token=token,
+            local_files_only=local_files_only,
+        )
+        return cls.from_tf(local_path, counts_head_only=counts_head_only)
+
+    @classmethod
+    def from_pretrained_ensemble(
+        cls,
+        repo_id=DEFAULT_HF_REPO,
+        folds=range(1, DEFAULT_N_FOLDS + 1),
+        *,
+        pattern=DEFAULT_FOLD_PATTERN,
+        revision=None,
+        cache_dir=None,
+        token=None,
+        local_files_only=False,
+        counts_head_only=False,
+    ):
+        """Download (if needed) and load the full pretrained `CLIPNET_TF` ensemble.
+
+        Parameters
+        ----------
+        repo_id: str or os.PathLike
+                Hugging Face repo ID (`'adamyhe/clipnet'`, optionally with
+                `@revision`), `hf://owner/repo` URI, or local directory
+                containing `fold_{i}.h5`. Defaults to `'adamyhe/clipnet'`.
+        folds: iterable of int
+                Fold indices to load. Defaults to `range(1, 10)` (all 9 folds).
+        pattern: str
+                Filename pattern formatted with `i=fold`. Defaults to
+                `'fold_{i}.h5'`.
+        revision: str, optional
+                Hugging Face branch, tag, or commit hash.
+        cache_dir: str or os.PathLike, optional
+                Override the local Hugging Face cache directory.
+        token: str or bool, optional
+                Hugging Face authentication token.
+        local_files_only: bool
+                If True, only load from local cache without contacting the Hub.
+        counts_head_only: bool
+                Passed through to `from_tf()`.
+
+        Returns
+        -------
+        models: list[CLIPNET_TF]
+        """
+        if not is_hf_source(repo_id) and os.path.isfile(os.fspath(repo_id)):
+            raise ValueError(
+                f"from_pretrained_ensemble expects a repository ID or directory, "
+                f"got single file {repo_id!r}; use from_pretrained() instead."
+            )
+        paths = resolve_pretrained_paths(
+            repo_id,
+            folds=folds,
+            pattern=pattern,
+            revision=revision,
+            cache_dir=cache_dir,
+            token=token,
+            local_files_only=local_files_only,
+        )
+        return [cls.from_tf(p, counts_head_only=counts_head_only) for p in paths]

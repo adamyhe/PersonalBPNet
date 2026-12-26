@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: >-
-  If you use this software, please cite it using the metadata below. If you
-  use the CLIPNET or ProCapNet models specifically, or the underlying BPNet
+  If you use this software, please cite the CLIPNET paper listed under
+  "preferred-citation". If you use ProCapNet or the underlying BPNet
   architecture (via the bpnet-lite dependency), please also cite the
   corresponding paper listed under "references".
 title: PersonalBPNet
@@ -14,6 +14,20 @@ repository-code: "https://github.com/adamyhe/PersonalBPNet"
 license: MIT
 version: 0.9.1
 date-released: "2026-12-12"
+preferred-citation:
+  type: article
+  title: >-
+    Dissection of core promoter syntax through single-nucleotide-resolution
+    modeling of transcription initiation
+  authors:
+    - family-names: He
+      given-names: Adam Y.
+    - family-names: Danko
+      given-names: Charles G.
+  year: 2026
+  doi: 10.1038/s41588-026-02865-8
+  url: "https://doi.org/10.1038/s41588-026-02865-8"
+  journal: Nature Genetics
 references:
   - type: article
     title: Base-resolution models of transcription-factor binding reveal soft motif syntax
@@ -51,20 +65,6 @@ references:
     notes: >-
       Introduces BPNet, the base architecture extended by this package (via
       the bpnet-lite dependency).
-  - type: article
-    title: >-
-      Dissection of core promoter syntax through single nucleotide
-      resolution modeling of transcription initiation
-    authors:
-      - family-names: He
-        given-names: Adam Y.
-      - family-names: Danko
-        given-names: Charles G.
-    year: 2024
-    doi: 10.1101/2024.03.13.583868
-    url: "https://www.biorxiv.org/content/10.1101/2024.03.13.583868"
-    journal: bioRxiv
-    notes: Introduces CLIPNET.
   - type: article
     title: >-
       Dissecting the cis-regulatory syntax of transcription initiation with

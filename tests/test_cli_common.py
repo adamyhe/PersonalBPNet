@@ -185,3 +185,53 @@ def test_clipnet_tf_dfim_parser_defaults(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["clipnet_tf", "dfim_shuffle", *required])
     with pytest.raises(SystemExit):  # --start/--end are required
         tf.cli()
+
+
+def test_clipnet_tf_model_defaults_to_hf_repo(monkeypatch):
+    """`clipnet_tf` makes -m optional (defaulting to `adamyhe/clipnet`) and
+    accepts --revision across subcommands; `clipnet` still requires -m."""
+
+    import argparse
+    import sys
+
+    import cli.clipnet as clipnet_cli
+    import cli.tf as tf
+
+    seen = {}
+    parse_args = argparse.ArgumentParser.parse_args
+
+    def spy(self, *args, **kwargs):
+        seen["ns"] = parse_args(self, *args, **kwargs)
+        raise SystemExit
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", spy)
+    base = ["-f", "a.fa", "-b", "a.bed", "-o", "o.npz"]
+    for subcmd in (
+        ["predict"],
+        ["predict_tss"],
+        ["attribute"],
+        ["ism"],
+        ["pisa"],
+        ["dfim"],
+        ["dfim_shuffle", "--start", "10", "--end", "20"],
+    ):
+        monkeypatch.setattr(sys, "argv", ["clipnet_tf", *subcmd, *base])
+        with pytest.raises(SystemExit):
+            tf.cli()
+        assert seen["ns"].model_fname == "adamyhe/clipnet", subcmd
+        assert seen["ns"].revision is None, subcmd
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["clipnet_tf", "predict", *base, "-m", "hf://adamyhe/clipnet/fold_1.h5", "--revision", "main"],
+    )
+    with pytest.raises(SystemExit):
+        tf.cli()
+    assert seen["ns"].model_fname == "hf://adamyhe/clipnet/fold_1.h5"
+    assert seen["ns"].revision == "main"
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parse_args)
+    monkeypatch.setattr(sys, "argv", ["clipnet", "predict", *base])
+    with pytest.raises(SystemExit):  # -m is still required for `clipnet`
+        clipnet_cli.cli()
