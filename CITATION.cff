@@ -12,8 +12,8 @@ authors:
     email: adamyhe@gmail.com
 repository-code: "https://github.com/adamyhe/PersonalBPNet"
 license: MIT
-version: 0.9.1
-date-released: "2026-12-12"
+version: 0.10.0
+date-released: "2026-12-26"
 preferred-citation:
   type: article
   title: >-

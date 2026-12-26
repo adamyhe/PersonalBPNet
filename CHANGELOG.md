@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0] - 2026-12-26
+
+### Added
+- Hugging Face Hub autodownload for `CLIPNET_TF`: `CLIPNET_TF.from_pretrained(repo_id="adamyhe/clipnet", fold=1, ...)`, `CLIPNET_TF.from_pretrained_ensemble(repo_id="adamyhe/clipnet", folds=range(1, 10), ...)`, `is_hf_source()`, and `resolve_pretrained_paths()`, supporting repo IDs (`adamyhe/clipnet`, `owner/repo@rev`), `hf://` URIs (`hf://adamyhe/clipnet`, `hf://adamyhe/clipnet/fold_1.h5`), and local directories/files. `CLIPNET_TF.from_tf()` also accepts `hf://` file URIs directly and closes HDF5 handles via a context manager.
+- `clipnet_tf` CLI: `-m/--model_fname` is now optional and defaults to `adamyhe/clipnet` (auto-downloading and caching all 9 folds via `huggingface_hub`), with a new `--revision` flag for Hub refs.
+- Added `huggingface-hub` to the `[tf]` optional extra (`tf = ["h5py", "huggingface-hub"]`), imported lazily so the base install still never requires it.
+
+### Changed
+- Updated CLIPNET citation across `CITATION.cff` (now set as `preferred-citation`) and `README.md` from the 2024 bioRxiv preprint to the published *Nature Genetics* article (`https://doi.org/10.1038/s41588-026-02865-8`), and added a *Nature Genetics* DOI badge to `README.md`.
+- Updated ProCapNet citation across `CITATION.cff`, `README.md`, and `docs/procapnet.md` from the 2024 bioRxiv preprint to the published *Nature Genetics* article (`https://doi.org/10.1038/s41588-026-02863-w`), and linked `kundajelab/ProCapNet` in `README.md` and `docs/procapnet.md`.
+- Renamed `CLAUDE.md` to `AGENTS.md`.
+
 ## [0.9.1] - 2026-12-12
 
 ### Fixed
