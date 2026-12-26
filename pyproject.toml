@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "PersonalBPNet"
-version = "0.9.1"
+version = "0.10.0"
 description = "PyTorch BPNet-family models (CLIPNET, ProCapNet, PauseNet) for base-resolution genomic signal prediction, extending bpnetlite."
 readme = "README.md"
 authors = [{ name = "Adam He", email = "adamyhe@gmail.com" }]
@@ -35,7 +35,7 @@ requires-python = ">= 3.11"
 dependencies = ["bpnet-lite>=1.0.0", "tangermeme>=1.0.0", "pyfaidx", "numba"]
 
 [project.optional-dependencies]
-tf = ["h5py"]
+tf = ["h5py", "huggingface-hub"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -8,7 +8,7 @@ This repo uses [uv](https://docs.astral.sh/uv/) to manage the local development 
 git clone https://github.com/adamyhe/personalbpnet.git
 cd personalbpnet
 uv sync                # create .venv and install core deps from uv.lock
-uv sync --extra tf     # also include h5py, for TF weight loading
+uv sync --extra tf     # also include h5py and huggingface-hub, for TF weight loading
 uv run clipnet -h      # run CLI commands inside the managed environment
 uv run python          # or drop into a Python shell with the package importable
 ```

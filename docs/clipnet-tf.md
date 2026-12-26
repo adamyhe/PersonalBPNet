@@ -2,7 +2,24 @@
 
 See [the README](../README.md#install) for installation — this requires the `tf` extra (`uv add "personalbpnet[tf]"` or `pip install "personalbpnet[tf]"`).
 
-`CLIPNET_TF` is a faithful port of the original TensorFlow `rnn_v10` CLIPNET architecture to PyTorch — a genuinely different architecture from the [PyTorch `CLIPNET`](clipnet.md) (uses MaxPool, ELU, 1000 bp input → 500 bp output, two-hot encoded inputs). The `from_tf` class method loads hdf5 weights directly into a PyTorch module, without requiring TensorFlow to be installed.
+`CLIPNET_TF` is a faithful port of the original TensorFlow `rnn_v10` CLIPNET architecture to PyTorch — a genuinely different architecture from the [PyTorch `CLIPNET`](clipnet.md) (uses MaxPool, ELU, 1000 bp input → 500 bp output, two-hot encoded inputs). Weights are loaded directly from hdf5 into PyTorch without requiring TensorFlow to be installed.
+
+The published 9-fold LCL PRO-cap ensemble is hosted on Hugging Face at [`adamyhe/clipnet`](https://huggingface.co/adamyhe/clipnet) and can be downloaded and cached automatically via `from_pretrained` / `from_pretrained_ensemble`:
+
+```python
+from personal_bpnet import CLIPNET_TF
+
+# Load all 9 folds from Hugging Face (default: "adamyhe/clipnet")
+models = CLIPNET_TF.from_pretrained_ensemble()
+
+# Or a single fold (defaults to fold=1)
+model = CLIPNET_TF.from_pretrained(fold=1)
+
+# Also accepts an explicit repo ID, hf:// URI (including single files), or local path
+model = CLIPNET_TF.from_pretrained("hf://adamyhe/clipnet/fold_3.h5")
+```
+
+To load local `.h5` files directly (e.g. weights downloaded from Zenodo), use `from_tf`:
 
 ```python
 import os
@@ -16,7 +33,7 @@ for i in range(1, 10):
 models = [CLIPNET_TF.from_tf(f"clipnet_models/fold_{i}.h5") for i in range(1, 10)]
 ```
 
-The same nine folds are also on Hugging Face, at `https://huggingface.co/adamyhe/clipnet/resolve/main/fold_{i}.h5`.
+`from_tf` also accepts `hf://` file URIs directly (e.g. `CLIPNET_TF.from_tf("hf://adamyhe/clipnet/fold_1.h5")`).
 
 These models expect inputs of shape `(N, 4, 1000)`. **IMPORTANT:** models loaded this way still expect inputs to be two-hot encoded (see the description in the [TensorFlow CLIPNET README](https://github.com/Danko-Lab/clipnet/blob/main/README.md)). For compatibility with packages that only allow one-hot encoded sequences, use the `TwoHotToOneHot` wrapper:
 
@@ -32,7 +49,7 @@ This works for all models trained using the `rnn_v10` architecture in the [origi
 - [K562 PRO-cap models](https://zenodo.org/records/14037356) (fine-tuned from the above),
 - [ablated LCL PRO-cap models](https://zenodo.org/records/14037356).
 
-For a full worked example, see the [Google Colab notebook](https://github.com/Danko-Lab/clipnet/blob/main/clipnet_basic_tutorial.ipynb) from the original TensorFlow CLIPNET repo.
+For a full worked example, see the [Google Colab tutorial](https://colab.research.google.com/drive/1ojhoKC5IjHjjxltZdAktSkuNFU0Wvjce?usp=sharing) (also on GitHub in [Danko-Lab/clipnet](https://github.com/Danko-Lab/clipnet/blob/main/clipnet_basic_tutorial.ipynb)), which uses this PersonalBPNet port.
 
 `personal_bpnet.clipnet_tf_fast` has interpretation engines written for this architecture:
 
@@ -52,7 +69,7 @@ from personal_bpnet.clipnet_tf_fast import (
     deep_lift_shap, dfim, dfim_shuffle, pisa, saturation_mutagenesis,
 )
 
-model = TwoHotToOneHot(CLIPNET_TF.from_tf("clipnet_models/fold_1.h5")).cuda()
+model = TwoHotToOneHot(CLIPNET_TF.from_pretrained(fold=1)).cuda()
 
 # X: (N, 4, 1000) one-hot
 attr = deep_lift_shap(model, X, target="counts", n_shuffles=20, random_state=47)
@@ -107,7 +124,7 @@ Fw = dfim_shuffle(model, X, start=465, end=477, n=5, random_state=47)  # (N, 100
 For example, to map the IRF4 promoter's core interactions with the 9-fold ensemble:
 
 ```python
-models = [TwoHotToOneHot(CLIPNET_TF.from_tf(f"clipnet_models/fold_{i}.h5")).cuda() for i in range(1, 10)]
+models = [TwoHotToOneHot(m).cuda() for m in CLIPNET_TF.from_pretrained_ensemble()]
 # average the unreduced maps over the ensemble, then reduce
 fis = sum(dfim(m, X, start=400, end=560, references=refs, reduce=None) for m in models) / len(models)
 fis = dfim_extrema(fis, X, start=400, end=560)  # (N, 160, 1000)
