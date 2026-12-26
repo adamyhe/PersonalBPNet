@@ -71,19 +71,25 @@ references:
       deep learning
     authors:
       - family-names: Cochran
-        given-names: K.
+        given-names: Kelly
       - family-names: Yin
-        given-names: M.
+        given-names: Melody
       - family-names: Mantripragada
-        given-names: A.
+        given-names: Anika
       - family-names: Schreiber
-        given-names: J.
+        given-names: Jacob
       - family-names: Marinov
-        given-names: G. K.
+        given-names: Georgi K.
+      - family-names: Shah
+        given-names: Sagar R.
+      - family-names: Yu
+        given-names: Haiyuan
+      - family-names: Lis
+        given-names: John T.
       - family-names: Kundaje
         given-names: Anshul
-    year: 2024
-    doi: 10.1101/2024.05.28.596138
-    url: "https://www.biorxiv.org/content/10.1101/2024.05.28.596138"
-    journal: bioRxiv
+    year: 2026
+    doi: 10.1038/s41588-026-02863-w
+    url: "https://doi.org/10.1038/s41588-026-02863-w"
+    journal: Nature Genetics
     notes: Introduces ProCapNet.

@@ -8,7 +8,7 @@ A PyTorch library of [BPNet](https://github.com/jmschrei/bpnet-lite)-family mode
 
 - **PersonalBPNet** — `bpnetlite.bpnet.BPNet`, with a `fit()` that validates against a PyTorch `DataLoader` instead of holding the whole validation set in memory.
 - **CLIPNET** — `PersonalBPNet` plus batch normalization; PyTorch port of the original TensorFlow [CLIPNET](https://github.com/Danko-Lab/clipnet).
-- **ProCapNet** — `BPNet` with a masked profile loss, improving attributions (from the [ProCapNet paper](https://www.biorxiv.org/content/10.1101/2024.05.28.596138v2)).
+- **ProCapNet** — `BPNet` with a masked profile loss, improving attributions (from [ProCapNet](https://github.com/kundajelab/ProCapNet)).
 - **PauseNet** — transfer-learns a base-resolution model to predict a single scalar phenotype per locus.
 - **CLIPNET_TF** — the original TensorFlow CLIPNET architecture in PyTorch, loading its published weights. It comes with fast DeepLIFT/SHAP, in silico mutagenesis, PISA and feature interaction map (DFIM) engines written for it.
 
@@ -53,7 +53,7 @@ If you use this software, please cite the CLIPNET paper (preferred citation; see
 If you use `ProCapNet` or the underlying `BPNet` architecture (via the `bpnet-lite` dependency), please also cite:
 
 - Avsec et al. (2021). [Base-resolution models of transcription-factor binding reveal soft motif syntax](https://doi.org/10.1038/s41588-021-00782-6). *Nature Genetics* 53:354–366. — BPNet
-- Cochran et al. (2024). [Dissecting the cis-regulatory syntax of transcription initiation with deep learning](https://www.biorxiv.org/content/10.1101/2024.05.28.596138). *bioRxiv*. — ProCapNet
+- Cochran et al. (2026). [Dissecting the cis-regulatory syntax of transcription initiation with deep learning](https://doi.org/10.1038/s41588-026-02863-w). *Nature Genetics*. — ProCapNet
 
 ## License
 
